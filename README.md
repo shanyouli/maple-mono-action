@@ -17,9 +17,9 @@
 
 ```
 # 第一遍：静态输出（含静态 NF 8×2，为静态 NF-CN 合并提供 base；上游要求 NF 可变必须与 CJK 可变同遍，故 --nf-variable 只能在第二遍）
-python build.py --cjk cn --cjk-both --nf --nf-mono --legacy-thin-weight-class --width narrow --format ttf --line-height 0.85 --feat cv02,cv03,cv05,cv09,cv10,ss03,ss07,ss08,ss09,ss10,ss11 --archive
+python build.py --cjk cn --cjk-both --nf --legacy-thin-weight-class --width narrow --format ttf --line-height 0.85 --feat cv02,cv03,cv05,cv09,cv10,ss03,ss07,ss08,ss09,ss10,ss11 --archive
 # 第二遍：可变输出（NF 可变 + 中文可变；--cache 复用第一遍产物）
-python build.py --cjk cn --cjk-both --nf --nf-mono --legacy-thin-weight-class --width narrow --format ttf --line-height 0.85 --feat cv02,cv03,cv05,cv09,cv10,ss03,ss07,ss08,ss09,ss10,ss11 --nf-variable --cjk-variable --archive --cache
+python build.py --cjk cn --cjk-both --nf --legacy-thin-weight-class --width narrow --format ttf --line-height 0.85 --feat cv02,cv03,cv05,cv09,cv10,ss03,ss07,ss08,ss09,ss10,ss11 --nf-variable --cjk-variable --archive --cache
 ```
 
 > 运行时补丁维护在仓库根目录的 [`patches/sitecustomize.py`](patches/sitecustomize.py)，不再由 workflow 动态生成。
@@ -33,7 +33,7 @@ python build.py --cjk cn --cjk-both --nf --nf-mono --legacy-thin-weight-class --
 |---|---|---|
 | `--width narrow` | ✅ | 字形宽度 550（默认 600） |
 | `--nf` | ✅ | Nerd Font 图标（默认已开启，显式声明） |
-| `--nf-mono` | ✅ | NF 图标强制单宽（默认图标宽度约 1.6–1.8 cell），终端列对齐更稳 |
+| `--nf-mono` | ❌ | NF 图标强制单宽（默认图标宽度约 1.6–1.8 cell），终端列对齐更稳|
 | `--nf-variable` | ✅ | NF 以可变字体输出，替代「8 字重 × 2」的静态组合（仅第二遍） |
 | 字体名补丁 | ✅ | [`patches/sitecustomize.py`](patches/sitecustomize.py) 中的构建期补丁（不改上游源码）去掉 family 名中的 NR 后缀：保留 narrow(550) 宽度，但字体名为 Maple Mono / NF / CN / NF CN；补丁失效时停止构建并提示维护 |
 | `--legacy-thin-weight-class` | ✅ | Thin/ExtraLight 用 250/275 老式 weightClass，规避 Windows JetBrains IDE 的 GDI 假粗 |

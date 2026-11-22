@@ -49,7 +49,7 @@ env:
   # 公共构建参数：4 种组合 + 仅 ttf + narrow 宽度 + 多字体行高中心值 + Playground 选定的特性冻结
   # 注：--nf-variable 只能放在第二遍（上游要求 NF 可变必须与 cjk.variable 同遍）
   BUILD_ARGS: >-
-    --cjk cn --cjk-both --nf --nf-mono
+    --cjk cn --cjk-both --nf
     --legacy-thin-weight-class
     --width narrow
     --format ttf
