@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTFont, newTable
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches"
@@ -81,8 +81,8 @@ class RuntimePatchTests(unittest.TestCase):
         self.assertIn("需要更新", self.summary.read_text(encoding="utf-8"))
         self.assertFalse((self.upstream / "archived").exists())
 
-    def create_font(self, codepoints):
-        """参数为字体 cmap 的码点集合；返回生成的最小 CN TTF 路径。"""
+    def create_font(self, codepoints, slng="Latn, Hans", meta=True):
+        """参数为 cmap 码点集合、meta.slng 取值及是否写入 meta 表；返回最小 CN TTF 路径。"""
         builder = FontBuilder(1000, isTTF=True)
         builder.setupGlyphOrder([".notdef", "han"])
         builder.setupCharacterMap({codepoint: "han" for codepoint in codepoints})
@@ -97,6 +97,12 @@ class RuntimePatchTests(unittest.TestCase):
         builder.setupNameTable({"familyName": "Maple Mono CN", "styleName": "Regular"})
         builder.setupOS2(sTypoAscender=904, sTypoDescender=-266)
         builder.setupPost()
+        if meta:
+            table = newTable("meta")
+            table.data = {"dlng": "Latn, Hans"}
+            if slng is not None:
+                table.data["slng"] = slng
+            builder.font["meta"] = table
         path = self.fonts / "MapleMono-CN-Test.ttf"
         builder.save(path)
         return path
@@ -193,12 +199,46 @@ class RuntimePatchTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
 
     def test_already_compatible_font_is_not_modified(self):
-        """代表字全部覆盖时无须 U+4E92，跳过补丁并保持文件不变。"""
-        path = self.create_font(REPRESENTATIVES)
+        """代表字全部覆盖且已声明 ja 时跳过补丁并保持文件不变。"""
+        path = self.create_font(REPRESENTATIVES, slng="Latn, Hans, ja")
         before = path.read_bytes()
         result = self.archive()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(path.read_bytes(), before)
+
+    def test_language_tag_is_appended_without_changing_dlng(self):
+        """缺失 ja 时追加到 meta.slng 末尾，保留既有标签与 dlng。"""
+        path = self.create_font(REPRESENTATIVES)
+        result = self.archive()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("meta.slng -> 'Latn, Hans, ja'", result.stderr)
+        with TTFont(path) as font:
+            self.assertEqual(font["meta"].data["slng"], "Latn, Hans, ja")
+            self.assertEqual(font["meta"].data["dlng"], "Latn, Hans")
+        # 第二次归档不再改写字体，也不重复追加标签。
+        before = path.read_bytes()
+        result = self.archive()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_language_tag_is_added_alongside_cmap_patch(self):
+        """同一字体同时缺 U+F900 与 ja 时一次写入两处修正。"""
+        path = self.create_font([*REPRESENTATIVES[:-1], 0x4E92])
+        result = self.archive()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with TTFont(path) as font:
+            self.assertEqual(font.getBestCmap()[0xF900], font.getBestCmap()[0x4E92])
+            self.assertEqual(font["meta"].data["slng"], "Latn, Hans, ja")
+
+    def test_missing_meta_table_prevents_archive(self):
+        """缺少 meta 表时无法声明语言，必须阻止归档并提示维护。"""
+        self.create_font(REPRESENTATIVES, meta=False)
+        self.assert_patch_failed(self.archive())
+
+    def test_missing_slng_prevents_archive(self):
+        """meta 表缺少 slng 键时同样拒绝静默跳过语言声明。"""
+        self.create_font(REPRESENTATIVES, slng=None)
+        self.assert_patch_failed(self.archive())
 
     def test_missing_source_glyph_prevents_archive(self):
         """缺少同形参照时不再仅发警告，必须阻止归档。"""

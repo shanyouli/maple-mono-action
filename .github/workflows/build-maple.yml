@@ -177,6 +177,7 @@ jobs:
       # 第一次构建：静态输出（base / CN 静态包 + NF 可变包 + base 可变包）
       # ::group:: 折叠构建脚本的全部输出（含 CJK 基础字体的下载日志）
       # sitecustomize 补丁会在归档前为 CN 字体补 U+F900（Emacs :script 'han 代表字超集）
+      # 并在 meta.slng 追加 ja（Doom UTF-8 会话的 Han fontset 先试 :lang 'ja 候选）
       - name: 🏗️ Build static fonts
         if: steps.meta.outputs.skip != 'true'
         env:
@@ -194,7 +195,7 @@ jobs:
       # 第二次构建：CJK 输出为可变字体（--cache 复用第一次的拉丁基础产物）
       # 注：--cache 下第二次仍会归档复用的静态产物（与 dist/static/ 同名），
       # 同名 zip 必须跳过，否则 gh release create 会因 ReleaseAsset.name 重复报 422
-      # sitecustomize 补丁同样在第二次归档前生效（幂等：已含 U+F900 的字体跳过）
+      # sitecustomize 补丁同样在第二次归档前生效（幂等：已含 U+F900 与 lang 'ja' 的字体跳过）
       - name: 🧩 Build variable CJK fonts
         if: steps.meta.outputs.skip != 'true'
         env:

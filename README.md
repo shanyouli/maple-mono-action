@@ -63,13 +63,22 @@ variable/                    第二次构建（中文可变）
 
 > 基于 `--nf-variable`，NF 家族会以可变字体形式产出（而非 8 字重静态组合）；实际命名以首次运行后的产物清单为准。
 
-> 构建期（归档前）会对 fonts/ 下所有 CN 字体的 cmap 自动补 `U+F900 → 与 U+4E92（互）相同的字形`。
-> 这是 CJK 兼容表意文字的标准统一关系，不新增轮廓。目的：macOS 的 Emacs (macfont 后端)
-> 对 script `han` 的字体匹配要求 charset 为代表字超集（U+3410/U+4E10/U+5B57/U+FE30/U+F900），
-> 上游 CN 构建缺 U+F900，导致 `find-font (:script 'han)` 对任何中文字体都失败、
-> fontset 回退异常（中文落到系统字体）。补齐后 `:script 'han` / `cjk-misc` 均可正常命中。
-> 若 Emacs 侧仍遇启动时序导致的回退异常，另需在配置中显式绑定：
-> `(set-fontset-font t 'han (font-spec :family "Maple Mono NFM CN") nil 'prepend)`。
+> 构建期（归档前）会对 fonts/ 下所有 CN 字体做两项修补，均已存在时跳过且不改写文件：
+>
+> 1. cmap 补 `U+F900 → 与 U+4E92（互）相同的字形`。这是 CJK 兼容表意文字的标准统一关系，不新增轮廓。
+>    目的：macOS 的 Emacs (macfont 后端) 对 script `han` 的字体匹配要求 charset 为代表字超集
+>    （U+3410/U+4E10/U+5B57/U+FE30/U+F900），上游 CN 构建缺 U+F900，导致 `find-font (:script 'han)`
+>    对任何中文字体都失败、fontset 回退异常（中文落到系统字体）。补齐后 `:script 'han` / `cjk-misc`
+>    均可正常命中。若 Emacs 侧仍遇启动时序导致的回退异常，另需在配置中显式绑定：
+>    `(set-fontset-font t 'han (font-spec :family "Maple Mono NFM CN") nil 'prepend)`。
+> 2. `meta` 表的 `slng`（Supported Languages）追加 `ja`，`dlng` 与既有标签保持原样。
+>    目的：Doom 使用 `UTF-8` 语言环境时，Emacs 的默认 Han fontset 把 `:lang 'ja` 候选排在 `:lang 'zh`
+>    之前，Core Text 按语言匹配字体，原 Maple 只声明 `Latn, Hans`（Core Text 报告 `ja` 不匹配）
+>    于是该候选落空并回退到系统字体；追加 `ja` 后 Maple 能通过先行候选并被实际选中（已实测）。
+>    仅加 `zh` 无效，因为更早的 `ja` 候选先被其它字体命中。CN 字体实测已覆盖 CLDR `ja` 主
+>    （2311/2311）与辅助（75/75）字符集及 JIS X 0208 二级汉字，此声明是对现有覆盖的描述。
+>    诊断过程见 `~/.config/doom/docs/references/maple-font-fallback-diagnosis.md`。
+>    `meta`/`slng` 缺失时停止归档，避免静默产出无法通过语言匹配的字体。
 
 > 压缩包文件名以上游实际输出为准，`--archive` 打包时自动附上 config 与 license。
 
@@ -79,10 +88,12 @@ variable/                    第二次构建（中文可变）
 不再包含 Python 补丁实现。CI 使用当前 workflow 对应提交的补丁，以避免脚本与配置版本不一致。
 
 补丁失效时，根据 Actions 错误及 Job Summary 检查上游 resolver、identity 字段或归档入口是否变化，
-更新 `patches/sitecustomize.py` 后重新运行。上游若已支持全部 CJK 代表字，映射补丁自动跳过；
-若缺少同形参照或其它代表字，则停止归档，不会继续产出已知不兼容的字体包。
+更新 `patches/sitecustomize.py` 后重新运行。上游若已支持全部 CJK 代表字、且 `meta.slng` 已含 `ja`，
+对应修补自动跳过；若缺少同形参照或其它代表字、缺少 `meta`/`slng` 表，则停止归档，
+不会继续产出已知不兼容的字体包。
 
-本地回归测试覆盖启动失败、NR 命名、CJK 映射落盘与幂等性、失败时阻止归档，以及 workflow shell 语法：
+本地回归测试覆盖启动失败、NR 命名、CJK 映射与 `lang 'ja'` 落盘及幂等性、失败时阻止归档，
+以及 workflow shell 语法：
 
 ```bash
 uv run --with fonttools --with pyyaml python -m unittest discover -s tests -v
