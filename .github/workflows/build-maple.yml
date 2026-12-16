@@ -1,25 +1,10 @@
 # 从上游 subframe7536/maple-font 的 variable 分支（V8 开发版）构建自定义 Maple Mono
 #
-# 产物组合（--width narrow 全局生效）：
-#   1. Maple Mono          纯拉丁静态 ttf（8 字重 x 直/斜体）
-#   2. Maple Mono 可变     纯拉丁可变字体（单文件全字重，默认总是构建）
-#   3. Maple Mono NF       + Nerd Font 图标（--nf-variable → 以可变字体输出，--nf-mono → 图标单宽）
-#   4. Maple Mono CN       + 简体中文（无图标，来自 --cjk-both）
-#   5. Maple Mono NF CN    + 简体中文 + 图标
-#   6. Maple Mono CN 可变  中文可变字体（第二次构建 --cjk-variable 产出）
-#
-# 其它已选配置：
-#   --format ttf     仅输出 ttf（可变 base 除外）
-#   --line-height 0.85  因原始 Maple 1.32em 行距偏大、希望接近偏好的四款字体，按其垂直度量中心值选取
-#   --feat cv02,...   冻结 Playground 实测选定的字形与连字特性
-#   --nf-mono         Nerd Font 图标强制单宽，终端列对齐不被双宽图标破坏
-#   --nf-variable     NF 以可变字体输出（替代 8 字重 x 2 的静态组合）
-#   --legacy-thin-weight-class
-#                     Thin/ExtraLight 用 250/275 老式 weightClass，规避 Windows JetBrains IDE 的 GDI 假粗
-#   中文默认 2:1 宽度、保留全部连字与 [TODO] 标签连字、Maple 个性化字形
-#   中文 auto-hint（--cjk-hinted）保持上游默认关闭：只在低 DPI + Windows GDI 小字号有收益，
-#   高 DPI 下反而带来形变，且显著拉长构建时间。
-#   字体名经运行时补丁去除 NR 后缀（不改上游文件）：保留 narrow(550) 宽度但命名为 Maple Mono / NF / CN / NF CN
+# 构建选项位于 .maple-custom/config/build-static.json 与 build-variable.json，按构建阶段复制为上游 config.json。
+# config/cjk-cn.json 通过上游 CN locale 配置设置 OpenType language metadata。
+# --cjk-both、--archive、--cache、--dry 为没有 JSON 配置等价项的 CLI 运行参数。
+# runtime patch 仍处理字体命名以及 Emacs han 字符集所需的 U+F900 cmap 映射。
+
 
 name: 🍁 Build Maple Mono
 
@@ -46,18 +31,8 @@ env:
   # 正式补丁位于本仓库 patches/，CI 将本仓库稀疏检出到上游源码内的 .maple-custom/。
   # 补丁仅在显式设置 MAPLE_NR_PATCH=1 时启用，pip 等其它 Python 进程不受影响。
   PYTHONPATH: ${{ github.workspace }}/.maple-custom/patches
-  # 公共构建参数：4 种组合 + 仅 ttf + narrow 宽度 + 多字体行高中心值 + Playground 选定的特性冻结
-  # 注：--nf-variable 只能放在第二遍（上游要求 NF 可变必须与 cjk.variable 同遍）
-  BUILD_ARGS: >-
-    --cjk cn --cjk-both --nf
-    --legacy-thin-weight-class
-    --width narrow
-    --format ttf
-    --line-height 0.85
-    --feat cv02,cv03,cv05,cv09,cv10,ss03,ss07,ss08,ss09,ss10,ss11
-  # 第二遍（可变输出）附加参数：NF 可变 + CJK 可变
-  VAR_ARGS: >-
-    --nf-variable --cjk-variable
+  # 构建参数集中于 config/；CI 在每轮构建前将对应配置复制为上游 config.json。
+  # 上游 config.json 不支持的 --cjk-both 与归档/缓存控制参数仍由命令行传入。
 
 jobs:
   build:
@@ -78,8 +53,16 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ github.sha }}
           path: .maple-custom
-          sparse-checkout: patches
+          sparse-checkout: |
+            config
+            patches
           persist-credentials: false
+      - name: 🈯 Apply upstream CN language config
+        run: |
+          jq -s '.[0] * .[1]' sources/cjk/cn/config-cn.json .maple-custom/config/cjk-cn.json > config-cn.merged.json
+          mv config-cn.merged.json sources/cjk/cn/config-cn.json
+
+
 
       - name: 🐍 Setup Python
         uses: actions/setup-python@v6
@@ -112,23 +95,26 @@ jobs:
           pip install -r requirements.txt
           echo "::endgroup::"
 
-      # 先确认补丁已加载，再 dry-run 两遍配置，验证上游挂接点与实际命名解析；此步骤不生成字体。
+      # 验证运行时补丁挂接点，并分别 dry-run 静态/可变 config；此步骤不生成字体。
       - name: "🩺 Preflight runtime patch"
         env:
           MAPLE_NR_PATCH: '1'
         run: |
           python -c 'import sitecustomize; assert sitecustomize.PATCH_INSTALLED, "runtime patch 未启用"'
-          python build.py ${{ env.BUILD_ARGS }} --archive --dry
-          python build.py ${{ env.BUILD_ARGS }} ${{ env.VAR_ARGS }} --archive --cache --dry
-
+          cp .maple-custom/config/build-static.json config.json
+          python build.py --cjk-both --archive --dry
+          cp .maple-custom/config/build-variable.json config.json
+          python build.py --cjk-both --archive --cache --dry
       - name: 🏷️ Resolve build metadata
         id: meta
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          SHA="$(git rev-parse --short HEAD)"
+          FULL_SHA="$(git rev-parse HEAD)"
+          SHA="${FULL_SHA:0:7}"
           REPO="${{ github.repository }}"
           echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "full_sha=${FULL_SHA}" >> "$GITHUB_OUTPUT"
           echo "tag=v8-${SHA}" >> "$GITHUB_OUTPUT"
           # 定时任务下，上游 commit 未变化则跳过，避免无意义构建
           SKIP=false
@@ -174,17 +160,15 @@ jobs:
           path: sources/cjk/variable-source
           key: cjk-base-${{ steps.meta.outputs.sha }}
 
-      # 第一次构建：静态输出（base / CN 静态包 + NF 可变包 + base 可变包）
-      # ::group:: 折叠构建脚本的全部输出（含 CJK 基础字体的下载日志）
-      # sitecustomize 补丁会在归档前为 CN 字体补 U+F900（Emacs :script 'han 代表字超集）
-      # 并在 meta.slng 追加 ja（Doom UTF-8 会话的 Han fontset 先试 :lang 'ja 候选）
+      # 第一次构建：静态字体、静态 NF 与可变 base 输出。
       - name: 🏗️ Build static fonts
         if: steps.meta.outputs.skip != 'true'
         env:
           MAPLE_NR_PATCH: '1'
         run: |
+          cp .maple-custom/config/build-static.json config.json
           echo "::group::🔨 python build.py (static pass)"
-          python build.py ${{ env.BUILD_ARGS }} --archive
+          python build.py --cjk-both --archive
           echo "::endgroup::"
           echo "::group::🗂️ Collect static archives"
           mkdir -p dist/static
@@ -192,17 +176,17 @@ jobs:
           ls -lh dist/static
           echo "::endgroup::"
 
-      # 第二次构建：CJK 输出为可变字体（--cache 复用第一次的拉丁基础产物）
+      # 第二次构建：可变配置产出 CN 可变字体（--cache 复用第一遍产物）。
       # 注：--cache 下第二次仍会归档复用的静态产物（与 dist/static/ 同名），
       # 同名 zip 必须跳过，否则 gh release create 会因 ReleaseAsset.name 重复报 422
-      # sitecustomize 补丁同样在第二次归档前生效（幂等：已含 U+F900 与 lang 'ja' 的字体跳过）
       - name: 🧩 Build variable CJK fonts
         if: steps.meta.outputs.skip != 'true'
         env:
           MAPLE_NR_PATCH: '1'
         run: |
+          cp .maple-custom/config/build-variable.json config.json
           echo "::group::🔨 python build.py (variable CJK pass)"
-          python build.py ${{ env.BUILD_ARGS }} ${{ env.VAR_ARGS }} --archive --cache
+          python build.py --cjk-both --archive --cache
           echo "::endgroup::"
           echo "::group::🗂️ Collect variable archives"
           mkdir -p dist/variable
@@ -242,17 +226,9 @@ jobs:
               cat upstream-changes.txt
             fi
             echo
-            echo "### 📋 构建参数"
+            echo "### 📋 构建配置"
             echo
-            echo "<details>"
-            echo "<summary>点击展开</summary>"
-            echo
-            echo '```bash'
-            echo "python build.py ${{ env.BUILD_ARGS }} --archive"
-            echo "python build.py ${{ env.BUILD_ARGS }} ${{ env.VAR_ARGS }} --archive --cache"
-            echo '```'
-            echo
-            echo "</details>"
+            echo "静态/可变参数见 config/build-static.json 与 config/build-variable.json；命令行仅保留 --cjk-both、--archive、--cache。"
             echo
             echo "### 📦 产物清单"
             echo
@@ -283,8 +259,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAPLE_NR_PATCH: '1'
         run: |
+          cp .maple-custom/config/build-static.json config.json
           echo "::group::🔍 Resolve effective config (build.py --dry)"
-          python build.py ${{ env.BUILD_ARGS }} --dry | tee dry-config.txt
+          python build.py --cjk-both --dry | tee dry-config.txt
           echo "::endgroup::"
           {
             echo "## 🍁 Maple Mono 自定义构建"
@@ -292,7 +269,7 @@ jobs:
             echo "| 项目 | 值 |"
             echo "| --- | --- |"
             echo "| 📦 上游 | [${{ env.UPSTREAM_REPO }}](https://github.com/${{ env.UPSTREAM_REPO }})（variable 分支）|"
-            echo "| 🔖 上游 commit | \`v8-${{ steps.meta.outputs.sha }}\` |"
+            echo "| 🔖 上游 commit | [\`v8-${{ steps.meta.outputs.sha }}\`](https://github.com/${{ env.UPSTREAM_REPO }}/commit/${{ steps.meta.outputs.full_sha }}) |"
             if [ -s upstream-changes.txt ]; then
               echo
               echo "### 🔀 上游更新（${{ steps.meta.outputs.prev_tag }} → ${{ steps.meta.outputs.tag }}）"
@@ -300,22 +277,14 @@ jobs:
               cat upstream-changes.txt
             fi
             echo
-            echo "### 📋 构建参数"
+            echo "### 📋 构建配置"
+            echo
+            echo '静态与可变构建分别使用仓库中的 `config/build-static.json` 和 `config/build-variable.json`；命令行仅保留 `--cjk-both`、归档和缓存控制。'
+            echo
+            echo "### ⚙️ 静态构建生效配置"
             echo
             echo "<details>"
-            echo "<summary>点击展开</summary>"
-            echo
-            echo '```bash'
-            echo "python build.py ${{ env.BUILD_ARGS }} --archive"
-            echo "python build.py ${{ env.BUILD_ARGS }} ${{ env.VAR_ARGS }} --archive --cache"
-            echo '```'
-            echo
-            echo "</details>"
-            echo
-            echo "### ⚙️ 最终生效配置"
-            echo
-            echo "<details>"
-            echo "<summary>python build.py --dry，点击展开</summary>"
+            echo "<summary>build.py --dry，点击展开</summary>"
             echo
             echo '```'
             cat dry-config.txt
@@ -342,3 +311,19 @@ jobs:
               -R "$REPO"
           fi
           echo "::endgroup::"
+          # 发布成功后只更新 README 的受控版本行，基于上游完整 commit hash。
+          README_API="repos/${{ github.repository }}/contents/README.md"
+          CURRENT_README="$(gh api "$README_API?ref=$GITHUB_REF_NAME")"
+          README_FILE_SHA="$(jq -r '.sha' <<< "$CURRENT_README")"
+          README_TEXT="$(jq -r '.content' <<< "$CURRENT_README" | base64 --decode; printf x)"
+          README_TEXT="${README_TEXT%x}"
+          UPDATED_README="$(printf '%s' "$README_TEXT" | UPSTREAM_SHA="${{ steps.meta.outputs.full_sha }}" UPSTREAM_REPO="${{ env.UPSTREAM_REPO }}" python -c 'import os, re, sys; text=sys.stdin.read(); sha=os.environ["UPSTREAM_SHA"]; repo=os.environ["UPSTREAM_REPO"]; line=f"> 构建对应上游源码：[`{sha[:7]}`](https://github.com/{repo}/commit/{sha})。"; pattern=r"(?m)^<!-- upstream-commit:start -->\n.*\n<!-- upstream-commit:end -->"; replacement=f"<!-- upstream-commit:start -->\n{line}\n<!-- upstream-commit:end -->"; updated,count=re.subn(pattern,replacement,text,count=1); sys.exit("README upstream-commit marker missing") if count != 1 else (sys.stdout.write(updated), sys.stdout.write("x"))')"
+          UPDATED_README="${UPDATED_README%x}"
+          if [ "$UPDATED_README" != "$README_TEXT" ]; then
+            README_CONTENT="$(printf '%s' "$UPDATED_README" | base64 -w 0)"
+            gh api "$README_API" --method PUT \
+              -f message="docs: 更新 README 上游构建版本" \
+              -f content="$README_CONTENT" \
+              -f sha="$README_FILE_SHA" \
+              -f branch="$GITHUB_REF_NAME"
+          fi

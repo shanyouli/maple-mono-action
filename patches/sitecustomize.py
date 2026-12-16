@@ -12,10 +12,6 @@ REPRESENTATIVES = (0x3410, 0x4E10, 0x5B57, 0xFE30, 0xF900)
 COMPAT = 0xF900
 SAME_AS = 0x4E92  # 互，与 U+F900 为统一关系，不新增轮廓。
 STANDARD_SUBTABLES = ((0, 3), (0, 4), (3, 1), (3, 10))
-# 追加到 meta.slng：macOS Core Text 按语言匹配字体，Doom 的 UTF-8 会话先试 han 的 ja 候选，
-# CN 字体不声明 ja 会被排除并回退到系统字体。已声明时保持原样，不重排既有标签。
-LANGUAGE_TAG = "ja"
-
 
 def fail(message):
     """报告补丁错误并终止进程。
@@ -72,28 +68,8 @@ def patch_compat_cmap(font, path):
     return True, f"cmap[U+F900] -> {glyph!r} on {touched}"
 
 
-def patch_supported_language(font, path):
-    """必要时把 ja 追加到 CN 字体的 meta.slng。
-
-    参数：font 为已加载的 TTFont；path 用于错误信息。
-    返回：(是否改动, 说明文本)；已声明 ja 时说明为 None。
-    异常：meta/slng 缺失时抛出 SystemExit，交调用方统一报告并终止。
-    """
-    meta = font.get("meta")
-    if meta is None or "slng" not in meta.data:
-        fail(
-            f"{path.name} 缺少 meta.slng，无法声明 lang '{LANGUAGE_TAG}'；"
-            "需要确认上游 meta 表生成逻辑后更新补丁"
-        )
-    declared = [tag.strip() for tag in meta.data["slng"].split(",") if tag.strip()]
-    if LANGUAGE_TAG in declared:
-        return False, None
-    meta.data["slng"] = ", ".join([*declared, LANGUAGE_TAG])
-    return True, f"meta.slng -> {meta.data['slng']!r}"
-
-
 def patch_cjk_fonts(output_dir):
-    """归档前检查 CN 字体并补齐兼容映射与日语语言声明。
+    """归档前检查 CN 字体并补齐兼容映射。
 
     参数：output_dir 为上游字体输出目录。
     返回：None；仅在有改动时原地保存字体，已完整的字体不修改。
@@ -110,21 +86,18 @@ def patch_cjk_fonts(output_dir):
             continue
         font = TTFont(str(path))
         try:
-            # 两者在同一份 TTFont 上完成，避免为 40MB+ 的可变字体重复读写。
             cmap_changed, cmap_note = patch_compat_cmap(font, path)
-            lang_changed, lang_note = patch_supported_language(font, path)
-            if not (cmap_changed or lang_changed):
+            if not cmap_changed:
                 already_ok += 1
                 continue
             font.save(str(path))
             patched += 1
-            notes = "；".join(note for note in (cmap_note, lang_note) if note)
-            print(f"[cjk-patch] {path.name}: {notes}", file=sys.stderr)
+            print(f"[cjk-patch] {path.name}: {cmap_note}", file=sys.stderr)
         finally:
             font.close()
     if already_ok:
         print(
-            f"[cjk-patch] {already_ok} 个 CN 字体已含 U+F900 与 lang '{LANGUAGE_TAG}'，跳过",
+            f"[cjk-patch] {already_ok} 个 CN 字体已含 U+F900，跳过",
             file=sys.stderr,
         )
     if patched:
@@ -183,7 +156,7 @@ def install():
         original_archive = MapleBuildPipeline.archive_outputs
 
         def archive_with_cjk_patch(self):
-            """补齐 CN cmap 与语言声明后调用上游归档，补丁失败时禁止归档。
+            """补齐 CN cmap 后调用上游归档，补丁失败时禁止归档。
 
             参数：self 为上游 MapleBuildPipeline 实例。
             返回：上游 archive_outputs 的返回值。

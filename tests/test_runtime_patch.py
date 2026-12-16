@@ -3,6 +3,7 @@
 运行：uv run --with fonttools --with pyyaml python -m unittest discover -s tests -v
 """
 
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ from pathlib import Path
 
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.ttGlyphPen import TTGlyphPen
-from fontTools.ttLib import TTFont, newTable
+from fontTools.ttLib import TTFont
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCHES = ROOT / "patches"
@@ -81,8 +82,8 @@ class RuntimePatchTests(unittest.TestCase):
         self.assertIn("需要更新", self.summary.read_text(encoding="utf-8"))
         self.assertFalse((self.upstream / "archived").exists())
 
-    def create_font(self, codepoints, slng="Latn, Hans", meta=True):
-        """参数为 cmap 码点集合、meta.slng 取值及是否写入 meta 表；返回最小 CN TTF 路径。"""
+    def create_font(self, codepoints):
+        """参数为 cmap 码点集合；返回不含 meta 表的最小 CN TTF 路径。"""
         builder = FontBuilder(1000, isTTF=True)
         builder.setupGlyphOrder([".notdef", "han"])
         builder.setupCharacterMap({codepoint: "han" for codepoint in codepoints})
@@ -97,12 +98,6 @@ class RuntimePatchTests(unittest.TestCase):
         builder.setupNameTable({"familyName": "Maple Mono CN", "styleName": "Regular"})
         builder.setupOS2(sTypoAscender=904, sTypoDescender=-266)
         builder.setupPost()
-        if meta:
-            table = newTable("meta")
-            table.data = {"dlng": "Latn, Hans"}
-            if slng is not None:
-                table.data["slng"] = slng
-            builder.font["meta"] = table
         path = self.fonts / "MapleMono-CN-Test.ttf"
         builder.save(path)
         return path
@@ -199,46 +194,14 @@ class RuntimePatchTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), before)
 
     def test_already_compatible_font_is_not_modified(self):
-        """代表字全部覆盖且已声明 ja 时跳过补丁并保持文件不变。"""
-        path = self.create_font(REPRESENTATIVES, slng="Latn, Hans, ja")
-        before = path.read_bytes()
-        result = self.archive()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(path.read_bytes(), before)
-
-    def test_language_tag_is_appended_without_changing_dlng(self):
-        """缺失 ja 时追加到 meta.slng 末尾，保留既有标签与 dlng。"""
+        """代表字齐全且无 meta 表时跳过补丁并保持文件不变。"""
         path = self.create_font(REPRESENTATIVES)
-        result = self.archive()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("meta.slng -> 'Latn, Hans, ja'", result.stderr)
-        with TTFont(path) as font:
-            self.assertEqual(font["meta"].data["slng"], "Latn, Hans, ja")
-            self.assertEqual(font["meta"].data["dlng"], "Latn, Hans")
-        # 第二次归档不再改写字体，也不重复追加标签。
         before = path.read_bytes()
         result = self.archive()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(path.read_bytes(), before)
-
-    def test_language_tag_is_added_alongside_cmap_patch(self):
-        """同一字体同时缺 U+F900 与 ja 时一次写入两处修正。"""
-        path = self.create_font([*REPRESENTATIVES[:-1], 0x4E92])
-        result = self.archive()
-        self.assertEqual(result.returncode, 0, result.stderr)
         with TTFont(path) as font:
-            self.assertEqual(font.getBestCmap()[0xF900], font.getBestCmap()[0x4E92])
-            self.assertEqual(font["meta"].data["slng"], "Latn, Hans, ja")
-
-    def test_missing_meta_table_prevents_archive(self):
-        """缺少 meta 表时无法声明语言，必须阻止归档并提示维护。"""
-        self.create_font(REPRESENTATIVES, meta=False)
-        self.assert_patch_failed(self.archive())
-
-    def test_missing_slng_prevents_archive(self):
-        """meta 表缺少 slng 键时同样拒绝静默跳过语言声明。"""
-        self.create_font(REPRESENTATIVES, slng=None)
-        self.assert_patch_failed(self.archive())
+            self.assertIsNone(font.get("meta"))
 
     def test_missing_source_glyph_prevents_archive(self):
         """缺少同形参照时不再仅发警告，必须阻止归档。"""
@@ -265,20 +228,74 @@ class WorkflowTests(unittest.TestCase):
     """检查 workflow 使用独立补丁文件及有效的 shell 语法。"""
 
     def test_checkout_and_preflight(self):
-        """从当前提交检出补丁，预检成功之前不进入正式构建。"""
+        """从当前提交检出定制配置与补丁，预检先于正式构建。"""
         import yaml
 
-        data = yaml.safe_load((ROOT / ".github/workflows/build-maple.yml").read_text())
+        workflow = ROOT / ".github/workflows/build-maple.yml"
+        data = yaml.safe_load(workflow.read_text())
         steps = data["jobs"]["build"]["steps"]
-        checkout = next(step for step in steps if step["name"] == "📥 Checkout build customizations")
-        self.assertEqual(checkout["with"]["sparse-checkout"], "patches")
+        checkout = next(
+            step for step in steps
+            if step["name"] == "📥 Checkout build customizations"
+        )
+        self.assertEqual(checkout["with"]["sparse-checkout"], "config\npatches\n")
         self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
-        self.assertEqual(data["env"]["PYTHONPATH"], "${{ github.workspace }}/.maple-custom/patches")
+        self.assertEqual(
+            data["env"]["PYTHONPATH"],
+            "${{ github.workspace }}/.maple-custom/patches",
+        )
         preflight = next(i for i, step in enumerate(steps) if "Preflight" in step["name"])
-        build = next(i for i, step in enumerate(steps) if step["name"] == "🏗️ Build static fonts")
+        build = next(
+            i for i, step in enumerate(steps)
+            if step["name"] == "🏗️ Build static fonts"
+        )
         self.assertLess(preflight, build)
         self.assertIn("PATCH_INSTALLED", steps[preflight]["run"])
+        self.assertIn("build-static.json", steps[preflight]["run"])
+        self.assertIn("build-variable.json", steps[preflight]["run"])
         self.assertEqual(steps[preflight]["run"].count("--dry"), 2)
+        language_step = next(
+            step for step in steps
+            if step["name"] == "🈯 Apply upstream CN language config"
+        )
+        self.assertIn("config/cjk-cn.json", language_step["run"])
+        release = next(step for step in steps if step["name"] == "🚀 Create release")
+        self.assertIn("README_API", release["run"])
+        self.assertIn("full_sha", release["run"])
+        readme = (ROOT / "README.md").read_text()
+        self.assertIn("<!-- upstream-commit:start -->", readme)
+        self.assertIn("<!-- upstream-commit:end -->", readme)
+
+    def test_build_configs_cover_json_supported_options(self):
+        """静态/可变构建选项存入上游配置，CN language 使用 locale 配置覆盖。"""
+        static = json.loads((ROOT / "config/build-static.json").read_text())
+        variable = json.loads((ROOT / "config/build-variable.json").read_text())
+        language = json.loads((ROOT / "config/cjk-cn.json").read_text())
+
+        self.assertTrue(static["legacy_thin_weight_class"])
+        self.assertEqual(static["width"], "narrow")
+        self.assertEqual(static["formats"], ["ttf"])
+        self.assertEqual(static["line_height"], 0.85)
+        enabled_features = {
+            key for key, value in static["feature_freeze"].items()
+            if value == "enable"
+        }
+        self.assertEqual(
+            enabled_features,
+            {
+                "cv02", "cv03", "cv05", "cv09", "cv10",
+                "ss03", "ss07", "ss08", "ss09", "ss10", "ss11",
+            },
+        )
+        self.assertTrue(static["nerd_font"]["enable"])
+        self.assertTrue(static["cjk"]["locales"]["cn"])
+        self.assertFalse(static["cjk"]["variable"])
+        self.assertFalse(static["nerd_font"]["variable"])
+        self.assertTrue(variable["cjk"]["variable"])
+        self.assertTrue(variable["nerd_font"]["variable"])
+        self.assertEqual(language, {"language": "Latn, Hans, ja"})
+
+
 
     def test_shell_syntax(self):
         """替换 Actions 表达式后对每个 run 步骤执行 bash 语法检查。"""

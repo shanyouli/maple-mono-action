@@ -1,0 +1,49 @@
+{
+  "$schema": "./sources/schema.json",
+  "family_name": "Maple Mono",
+  "use_hinted": true,
+  "legacy_thin_weight_class": true,
+  "width": "narrow",
+  "formats": ["ttf"],
+  "line_height": 0.85,
+  "feature_freeze": {
+    "cv02": "enable",
+    "cv03": "enable",
+    "cv05": "enable",
+    "cv09": "enable",
+    "cv10": "enable",
+    "ss03": "enable",
+    "ss07": "enable",
+    "ss08": "enable",
+    "ss09": "enable",
+    "ss10": "enable",
+    "ss11": "enable"
+  },
+  "nerd_font": {
+    "enable": true,
+    "version": "3.5.0",
+    "mono": false,
+    "propo": false,
+    "variable": true,
+    "use_font_patcher": false,
+    "glyphs": ["--complete"],
+    "extra_args": []
+  },
+  "cjk": {
+    "variable": true,
+    "locales": {
+      "cn": true,
+      "jp": false,
+      "tc": false,
+      "kr": false,
+      "custom": []
+    },
+    "with_nerd_font": true,
+    "fix_meta_table": true,
+    "clean_cache": false,
+    "narrow": false,
+    "use_hinted": false,
+    "scale_factor": [1.0, 1.0],
+    "scale_punctuation_factor": null
+  }
+}
