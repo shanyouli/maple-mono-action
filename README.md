@@ -1,7 +1,7 @@
 # Maple Mono 自定义构建
 
 <!-- upstream-commit:start -->
-> 构建对应上游源码：待首次发布时由 workflow 自动写入 commit 链接。
+> 构建对应上游源码：[`ca6ddba`](https://github.com/subframe7536/maple-font/commit/ca6ddbae9fddddb5ab906352ee35752ac8e9f420)。
 <!-- upstream-commit:end -->
 
 通过 GitHub Actions 从上游 [subframe7536/maple-font](https://github.com/subframe7536/maple-font) 的 `variable` 分支（V8 开发版）自动构建自定义 Maple Mono 字体。无需 fork 上游仓库。
